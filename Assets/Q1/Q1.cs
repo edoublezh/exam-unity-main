@@ -45,8 +45,148 @@ public class Q1 : MonoBehaviour
     [SerializeField]
     private GameObject gridItemPrefab = null;
 
+    private const int GRID_SIZE = 10;
+
     public void OnGenerateBtnClick()
     {
-        // TODO: 请在此处开始作答
+        float x = 0f, y = 0f, z = 0f;
+        float.TryParse(xInputField.text, out x);
+        float.TryParse(yInputField.text, out y);
+        float.TryParse(zInputField.text, out z);
+
+        for (int i = gridRootNode.childCount - 1; i >= 0; i--)
+        {
+            Destroy(gridRootNode.GetChild(i).gameObject);
+        }
+
+        int colorCount = COLORS.Length;
+        float baseProb = 1f / colorCount;
+        int[,] colorMatrix = new int[GRID_SIZE, GRID_SIZE];
+
+        for (int m = 0; m < GRID_SIZE; m++)
+        {
+            for (int n = 0; n < GRID_SIZE; n++)
+            {
+                int chosenColor;
+
+                if (m == 0 && n == 0)
+                {
+                    chosenColor = Random.Range(0, colorCount);
+                }
+                else
+                {
+                    int leftColor = n > 0 ? colorMatrix[m, n - 1] : -1;
+                    int topColor = m > 0 ? colorMatrix[m - 1, n] : -1;
+                    float[] probs = BuildProbabilities(colorCount, baseProb, leftColor, topColor, x, y, z);
+                    chosenColor = PickColorByProbability(probs);
+                }
+
+                colorMatrix[m, n] = chosenColor;
+                CreateGridItem(chosenColor, n, m);
+            }
+        }
+    }
+
+    // 根据邻居颜色和 X/Y/Z 参数构建概率数组
+    private float[] BuildProbabilities(int colorCount, float baseProb, int leftColor, int topColor, float x, float y, float z)
+    {
+        float[] probs = new float[colorCount];
+
+        bool hasLeft = leftColor >= 0;
+        bool hasTop = topColor >= 0;
+
+        if (hasLeft && hasTop && leftColor == topColor)
+        {
+            // 规则 c：左边和上方同色，该颜色概率 = 基准 + Z%
+            float boosted = baseProb + z / 100f;
+            float other = (1f - boosted) / (colorCount - 1);
+            for (int i = 0; i < colorCount; i++)
+                probs[i] = (i == leftColor) ? boosted : other;
+        }
+        else if (hasLeft && hasTop)
+        {
+            // 规则 a+b：左边和上方不同色
+            float leftBoosted = baseProb + x / 100f;
+            float topBoosted = baseProb + y / 100f;
+            float other = (1f - leftBoosted - topBoosted) / (colorCount - 2);
+            for (int i = 0; i < colorCount; i++)
+            {
+                if (i == leftColor) probs[i] = leftBoosted;
+                else if (i == topColor) probs[i] = topBoosted;
+                else probs[i] = other;
+            }
+        }
+        else if (hasLeft)
+        {
+            // 只有左邻居（第一行）
+            float boosted = baseProb + x / 100f;
+            float other = (1f - boosted) / (colorCount - 1);
+            for (int i = 0; i < colorCount; i++)
+                probs[i] = (i == leftColor) ? boosted : other;
+        }
+        else
+        {
+            // 只有上邻居（第一列）
+            float boosted = baseProb + y / 100f;
+            float other = (1f - boosted) / (colorCount - 1);
+            for (int i = 0; i < colorCount; i++)
+                probs[i] = (i == topColor) ? boosted : other;
+        }
+
+        return probs;
+    }
+
+    // 实例化一个格子
+    private void CreateGridItem(int colorIndex, int col, int row)
+    {
+        GameObject item = Instantiate(gridItemPrefab, gridRootNode);
+
+        Image img = item.GetComponent<Image>();
+        if (img != null)
+            img.color = COLORS[colorIndex];
+
+        RectTransform rt = item.GetComponent<RectTransform>();
+        if (rt != null)
+        {
+            // 锚点和轴心设为左上角，与 gridRootNode 左上角对齐
+            rt.anchorMin = new Vector2(0, 1);
+            rt.anchorMax = new Vector2(0, 1);
+            rt.pivot = new Vector2(0, 1);
+            rt.anchoredPosition = new Vector2(col * GRID_ITEM_SIZE, -row * GRID_ITEM_SIZE);
+            rt.sizeDelta = new Vector2(GRID_ITEM_SIZE, GRID_ITEM_SIZE);
+        }
+    }
+
+    // 根据概率数组随机选取颜色索引
+    private int PickColorByProbability(float[] probs)
+    {
+        float sum = 0f;
+        for (int i = 0; i < probs.Length; i++)
+        {
+            if (probs[i] < 0f) probs[i] = 0f;
+            sum += probs[i];
+        }
+
+        if (sum > 0f)
+        {
+            for (int i = 0; i < probs.Length; i++)
+                probs[i] /= sum;
+        }
+        else
+        {
+            for (int i = 0; i < probs.Length; i++)
+                probs[i] = 1f / probs.Length;
+        }
+
+        float rand = Random.value;
+        float cumulative = 0f;
+        for (int i = 0; i < probs.Length; i++)
+        {
+            cumulative += probs[i];
+            if (rand <= cumulative)
+                return i;
+        }
+
+        return probs.Length - 1;
     }
 }

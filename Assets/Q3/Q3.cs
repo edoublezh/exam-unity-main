@@ -26,7 +26,93 @@ public class Q3 : MonoBehaviour
 {
     public async void OnStartBtnClick()
     {
-        // TODO: 请在此处开始作答
+        try
+        {
+            string[] files = await LoadConfig();
+
+            // 最多并发 3 个
+            SemaphoreSlim semaphore = new SemaphoreSlim(3, 3);
+            List<Task> tasks = new List<Task>();
+
+            foreach (string file in files)
+            {
+                tasks.Add(LoadFileWithControl(file, semaphore));
+            }
+
+            await Task.WhenAll(tasks);
+
+            await InitSystem();
+
+            Debug.Log("加载完成");
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"OnStartBtnClick failed: {e.Message}");
+        }
+    }
+
+    private async Task LoadFileWithControl(string file, SemaphoreSlim semaphore)
+    {
+        await semaphore.WaitAsync();
+        try
+        {
+            await LoadFileWithRetry(file, maxRetries: 3, timeoutMs: 3000);
+        }
+        catch (Exception)
+        {
+            // 失败不阻断整体流程
+        }
+        finally
+        {
+            semaphore.Release();
+        }
+    }
+
+    /// <summary>
+    /// 带超时和指数退避重试的文件加载
+    /// </summary>
+    private async Task LoadFileWithRetry(string file, int maxRetries, int timeoutMs)
+    {
+        for (int attempt = 0; attempt < maxRetries; attempt++)
+        {
+            try
+            {
+                using (CancellationTokenSource cts = new CancellationTokenSource())
+                {
+                    Task loadTask = LoadFile(file);
+                    Task delayTask = Task.Delay(timeoutMs, cts.Token);
+
+                    Task completedTask = await Task.WhenAny(loadTask, delayTask);
+
+                    if (completedTask == loadTask)
+                    {
+                        cts.Cancel(); // 取消超时计时
+                        await loadTask; // 抛出可能的异常
+                        return; // 加载成功，直接返回
+                    }
+                    else
+                    {
+                        throw new TimeoutException($"Load file timeout: {file}");
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"Load file '{file}' attempt {attempt + 1}/{maxRetries} failed: {e.Message}");
+
+                if (attempt < maxRetries - 1)
+                {
+                    int backoffMs = (int)Math.Pow(2, attempt) * 1000;
+                    Debug.Log($"Retrying '{file}' after {backoffMs}ms...");
+                    await Task.Delay(backoffMs);
+                }
+                else
+                {
+                    Debug.LogError($"Load file '{file}' failed after {maxRetries} retries: {e.Message}");
+                    throw;
+                }
+            }
+        }
     }
 
     // #region 以下是辅助测试题而写的一些 mock 函数，请勿修改
